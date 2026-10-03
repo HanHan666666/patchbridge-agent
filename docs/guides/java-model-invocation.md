@@ -158,7 +158,7 @@ Controller 会在请求线程中通过 <code>CurrentUserProvider</code> 获取�
 
 图片端点的 <code>DeferredResult</code> 将 60 秒超时、Servlet 异步错误和响应完成
 统一绑定到 <code>ModelInvocation.cancel()</code>，客户端不再需要结果后不会继续消耗
-上游 token 和连接。调用前必须配置真实模型网关和凭据。仓库不提供 Mock AI API，
+上游 token 和连接。调用前必须配置真实模型网关和凭据。生产装配不提供 Mock AI API，
 Demo 也不会默认保存这些响应。
 
 更完整的生命周期、异常和聚合不变量见

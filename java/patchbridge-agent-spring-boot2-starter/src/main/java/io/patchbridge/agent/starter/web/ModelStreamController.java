@@ -39,15 +39,20 @@ import java.util.Map;
 import io.patchbridge.agent.core.model.target.ModelConversationService;
 import io.patchbridge.agent.core.model.target.ModelTargetException;
 import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.annotation.PreDestroy;
 
 /**
  * Servlet MVC 模型流 Adapter：POST /ai/model/stream。
  *
  * <p>Controller 使用 SseEmitter 连接浏览器，核心 ModelProvider 使用异步回调连接上游， 因而不再为每条长模型流占用一个 MVC
- * 工作线程。客户端断开、超时和发送失败都会通过 ModelCall 取消上游连接。Provider 已把厂商流转换为 Core 结构化事件，Controller 只做 稳定浏览器 JSON
- * 序列化，因此任何厂商 chunk 都不会穿透到前端。
+ * 工作线程。注释心跳让 Servlet 在上游静默期间也能检测下游断开；断开、超时和发送失败
+ * 都会通过 ModelCall 取消上游连接。Provider 已把厂商流转换为 Core 结构化事件，Controller
+ * 只做稳定浏览器 JSON 序列化，因此任何厂商 chunk 都不会穿透到前端。
  *
  * <p>已开始的 SSE 无法改变 HTTP 状态码，异步失败以 {"type":"error","error":{"code","message","retryable"}} 数据帧通知浏览器。
  */
@@ -77,6 +82,26 @@ public class ModelStreamController {
 
     /** 只用于框架结构事件序列化的宿主 Jackson 配置。 */
     private final ObjectMapper objectMapper;
+
+    /** 活动 HTTP 流共用一个调度线程；只保留当前传输任务，不保存 Agent 会话或执行步骤。 */
+    private final ScheduledThreadPoolExecutor heartbeats = createHeartbeatScheduler();
+
+    /** 已取消任务立即移出队列，避免已完成会话等待下一周期才释放。 */
+    private static ScheduledThreadPoolExecutor createHeartbeatScheduler() {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, task -> {
+            Thread thread = new Thread(task, "patchbridge-model-sse-heartbeat");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
+    }
+
+    /** 宿主容器关闭时释放调度资源。 */
+    @PreDestroy
+    public void destroy() {
+        heartbeats.shutdownNow();
+    }
 
     /** 创建 MVC 流式 Adapter。 */
     public ModelStreamController(
@@ -119,6 +144,7 @@ public class ModelStreamController {
 
         try {
             session.attach(invocationPipeline.stream(request, context, session));
+            session.startHeartbeat();
         } catch (RuntimeException e) {
             session.onError(e);
         }
@@ -273,6 +299,9 @@ public class ModelStreamController {
         /** 异步 Provider 取消句柄；支持同步回调早于句柄返回的时序。 */
         private final AtomicReference<ModelCall> call = new AtomicReference<ModelCall>();
 
+        /** 当前连接的心跳任务，创建与取消均受 sessionLock 保护。 */
+        private ScheduledFuture<?> heartbeat;
+
         /** 保存完成审计所需的不可变上下文。 */
         private StreamSession(
                 SseEmitter emitter,
@@ -297,9 +326,38 @@ public class ModelStreamController {
             }
         }
 
+        /** 首个注释提交响应，后续每五秒写入以发现静默上游期间的客户端断开。 */
+        private void startHeartbeat() {
+            synchronized (sessionLock) {
+                if (terminated.get()) return;
+                heartbeat = heartbeats.scheduleWithFixedDelay(this::sendHeartbeat, 5, 5, TimeUnit.SECONDS);
+            }
+            sendHeartbeat();
+        }
+
+        /** 心跳不含 data，不进入模型协议、token 计量或 Conversation。 */
+        private void sendHeartbeat() {
+            boolean disconnected = false;
+            synchronized (sessionLock) {
+                if (terminated.get()) return;
+                try {
+                    emitter.send(SseEmitter.event().comment("keepalive"));
+                } catch (IOException | IllegalStateException e) {
+                    disconnected = true;
+                }
+            }
+            if (disconnected) cancelFromDownstream();
+        }
+
+        /** 终态持锁调用，确保完成、失败与断开都删除同一个定时任务。 */
+        private void stopHeartbeat() {
+            if (heartbeat != null) heartbeat.cancel(false);
+        }
+
         /** 终止前已开始发送的事件允许完成；终止之后开始的发送直接丢弃。 */
         @Override
         public void onEvent(ModelStreamEvent event) {
+            boolean disconnected = false;
             synchronized (sessionLock) {
                 if (terminated.get()) {
                     return;
@@ -307,10 +365,11 @@ public class ModelStreamController {
                 try {
                     emitter.send(eventFrame(event), MediaType.APPLICATION_JSON);
                 } catch (IOException e) {
-                    // 写入失败就是下游断开，必须由会话统一收口终止上游并记录一次审计。
-                    cancelFromDownstream();
+                    disconnected = true;
                 }
             }
+            // 上游取消必须在 sessionLock 外调用，避免与 Provider 转发锁形成回环。
+            if (disconnected) cancelFromDownstream();
         }
 
         /** 正常完成时审计并关闭下游流；终止切换收进锁内，与事件发送线性化。 */
@@ -320,6 +379,7 @@ public class ModelStreamController {
                 if (!terminated.compareAndSet(false, true)) {
                     return;
                 }
+                stopHeartbeat();
                 recordAudit(true, null, null);
                 emitter.complete();
             }
@@ -332,6 +392,7 @@ public class ModelStreamController {
                 if (!terminated.compareAndSet(false, true)) {
                     return;
                 }
+                stopHeartbeat();
                 String message = error == null ? "模型调用失败" : error.getMessage();
                 boolean retryable =
                         error instanceof ModelGatewayException
@@ -357,6 +418,7 @@ public class ModelStreamController {
                 if (!terminated.compareAndSet(false, true)) {
                     return;
                 }
+                stopHeartbeat();
             }
             ModelCall modelCall = call.get();
             if (modelCall != null) {

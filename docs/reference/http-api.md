@@ -87,7 +87,7 @@ revision 必须为非负整数。冲突返回 <code>409 CONVERSATION_CONFLICT</c
 - `checkpoint` 为 `null`，或精确包含 `id/summary/trigger/compactedAt/tokensBefore/estimatedTokensAfter/compactionCount`；
 - `firstRetainedMessageId` 与 `checkpoint` 必须同时为 `null` 或同时非空，并引用完整 `messages` 中压缩后第一条保留的非 system 消息；
 - `modelState` 是与当前模型工作上下文严格对应的 Provider 私有状态；
-- `usage` 为 `null`，或精确包含 `totalTokens/source/measuredThroughMessageId/toolDefinitionTokens`，其中 source 只能是 `provider` 或 `estimated`。 `toolDefinitionTokens` 必须为非负安全整数；estimated 基线必须为 0，用于保存该基线已经覆盖的工具目录估算量。
+- `usage` 为 `null`，或精确包含 `totalTokens/source/measuredThroughMessageId/toolDefinitionTokens`，其中 source 只能是 `provider` 或 `estimated`。 `toolDefinitionTokens` 必须为非负安全整数，表示 Provider 基线已覆盖的工具目录估算量；压缩或 handoff 后的 estimated 基线只估算工作消息，该字段必须为 0，下一次出站再计当前工具目录。
 - 每个 `tool-result` 必须包含 `execution`：`completed/not-executed/unknown/result-omitted`，后三种必须同时使用 `status: error`。保存和加载原样保留执行事实，不推断提示文案；缺失字段按当前严格契约拒绝。
 
 
@@ -96,6 +96,8 @@ revision 必须为非负整数。冲突返回 <code>409 CONVERSATION_CONFLICT</c
 `GET /ai/model/targets` 返回 `targets` 数组和 `defaultTarget` 引用或 null。每个目标仅包含 `ref`、`displayName`、`protocol`、`imageInput`、`toolCalling`、`configuration`；`configuration` 精确包含 `contextWindowTokens`、`automaticThresholdTokens`、`keepRecentTokens`、`reservedOutputTokens`。目录按当前认证身份过滤，不公开 endpoint、上游模型或凭据。旧 `/model/config` 已删除。
 
 草稿切换 `POST /ai/model/handoff` 请求为 `{ "context": <完整 ConversationContext>, "target": <ModelTargetRef>, "tools": [] }`，返回 `{ "context": <完整候选 Context> }`。保存会话切换 `POST /ai/conversations/{id}/model-target` 请求为 `{ "revision": 3, "target": <ModelTargetRef>, "tools": [] }`，返回 `{ "conversation": <新元数据>, "context": <完整候选 Context> }`。保存路径从服务端读取原历史并以 revision 原子提交；请求不接受客户端 context。两个路径均保留完整消息与文本 checkpoint，清除旧私有状态，按新目标重估，失败不改变原会话。
+
+切换预检使用“旧私有状态已清除”的候选工作消息。含思考块的工具调用历史若缺少目标协议所需的原始续接状态，返回 `409 MODEL_TARGET_INCOMPATIBLE`，不保存目标、不推进 revision。公开 `reasoning` 展示内容不能补造签名或 `reasoning_content`。可在原目标下手动压缩，使这段工具历史移入文本 checkpoint；只有保留尾部可由目标协议编码时才能重新切换。完整展示历史始终不删除。
 
 `ModelTargetRef` 精确为 `{ "targetId": "deepseek-anthropic", "routingRevision": 1 }`。模型流、摘要及 `ConversationContext.modelTarget` 必须携带同一引用；普通保存不得改变当前目标。目标禁用、修订过期或权限不足时返回明确错误，不转用默认目标。
 
@@ -168,7 +170,7 @@ Anthropic Messages 目标把项目内 Tool 全名映射成最长 64 字符的协
 
 ### SSE 事件
 
-响应为 <code>text/event-stream; charset=UTF-8</code>，设置 <code>Cache-Control: no-cache</code> 和 <code>X-Accel-Buffering: no</code>。每帧只使用 SSE data JSON，不设置命名 event。
+响应为 <code>text/event-stream; charset=UTF-8</code>，设置 <code>Cache-Control: no-cache</code> 和 <code>X-Accel-Buffering: no</code>。模型事件只使用 SSE data JSON，不设置命名 event。MVC Adapter 另发送初始和每 5 秒的 `:keepalive` 注释；没有 data 的注释不是模型事件，不进入 usage、消息或私有状态。Servlet 无法主动获知静默连接的远端断开，心跳写入失败后会取消同一次上游调用；实际检测还受容器、网络和代理缓冲影响，不承诺停止按钮与上游关闭同时发生。完成、失败、取消时删除当前心跳任务，容器关闭时释放共享调度器。
 
 | type | 主要字段 | 语义 |
 | --- | --- | --- |

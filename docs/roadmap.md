@@ -1,8 +1,8 @@
 # 路线图与当前进度
 
 - 文档状态：项目进度的唯一可信来源（Single Source of Truth）
-- 最近更新：2026-09-25
-- 当前里程碑：R1.8 最小部署模型目录、统一 Router、按会话目标与显式 handoff 已实施并通过 Java 8/Web 本地回归；R2 Anthropic Messages 协议内核与 Demo 的两种 DeepSeek Flash 真实 SSE 调用已完成。完整模型 Admin/JDBC 管理、真实宿主接入及更宽协议场景仍未验收，保持未完成；R3 暂缓。R0 rc.2 候选和 tag 保留为历史记录。
+- 最近更新：2026-10-03
+- 当前里程碑：R1.8 最小部署目录、统一 Router、会话目标与显式 handoff 已实施；两协议 Browser 图片、工具、压缩、切换与状态恢复已验收，交错／故障通过受控上游页面链路补齐。BV-01、Anthropic 交错块解析和静默 SSE 上游取消已修复。真实宿主项目尚未选定，R1.8 保持实施中；完整模型 Admin/JDBC 管理、独立状态重置和 R3 暂缓。R0 rc.2 候选和 tag 保留为历史记录。
 - 当前发布状态：Pre-release 源码候选；尚未发布 Maven Central 或 npm 公共包
 
 本文只回答三个问题：**已经实现了什么、接下来做什么、哪些事情当前不做**。
@@ -35,7 +35,7 @@
 
 | 范围 | 当前估算 | 说明 |
 | --- | --- | --- |
-| 近期确认的能力组合 | 已有主干，R1.8 最小阶段实施中 | WebMCP、Inspector、前端 Tool、Global MCP、Call Trace 与 Java 单次模型调用已有实现；R1.5/R1.7 的 VA-01～VA-05 缺口已修复并补齐回归；R1.8 部署目录、路由与切换已实现，真实 Browser/宿主及协议矩阵仍待验收 |
+| 近期确认的能力组合 | 已有主干，R1.8 最小阶段实施中 | WebMCP、Inspector、前端 Tool、Global MCP、Call Trace 与 Java 单次模型调用已有实现；R1.5/R1.7 的 VA-01～VA-05 缺口已修复并补齐回归；R1.8 部署目录、路由与切换已实现，两协议本轮矩阵已闭环，真实宿主仍待选定 |
 | v0.1 核心功能 | 部分完成，当前缺口已修复 | 保留既有核心链路与历史验收；2026-09-05 登记的五项问题已完成修复、测试与契约同步，不能以整体 100% 代表真实宿主与跨协议验证状态 |
 | v0.1 源码开源准备 | 100%（仅 rc.2 历史候选） | Java/Web/Bundle/归档/安全扫描与真实模型预检已完成并绑定 rc.2；不代表当前源码的新问题已关闭 |
 | 原始长期愿景 | 原规划约 70%，本轮未重估 | 模型厂商扩展、既有 API 自动适配、公共包发布和部分生态能力尚未实现；真实宿主接入与跨协议验证仍需提供证据 |
@@ -105,7 +105,7 @@ Browser Runtime、Java Ports、Provider 边界、持久化上下文和统一 Too
 | ✅ | Tools Inspector | “聊天 / Tools 调试”页签只读展示 Agent 当前真正可调用的完整 Tool 快照 |
 | ✅ | Browser Call Trace | 账本、计时、恢复与视图已实现；累计稳定消息按事件整批原子回填并统一校验；采集默认 `off`、非法取值直接抛错、Demo 显式 `persistent`（Q-02，预检 SECURITY-01 源码核对） |
 | ✅ | 功能 Demo | Global MCP、纯前端 Tool、WebMCP、Inspector、Call Trace、主题、HITL、取消和恢复均有入口 |
-| ✅ | 真实外部服务原则 | 仓库不内置 Mock AI API 或 Mock MCP Server，Demo 使用显式真实 endpoint |
+| ✅ | 真实外部服务原则 | 生产装配与默认 Demo 使用显式真实 endpoint；协议故障验收有独立启动的本机夹具，不参与生产配置或运行时降级 |
 | ✅ | Demo 预置真实 MCP 示例 | 空库首启自动播种麦当劳 MCP（`mcd` / `https://mcp.mcd.cn`）：无凭据、默认停用；用户在 `/ai-admin` 编辑认证为 bearer 并经凭据 REPLACE 填入令牌后启用；库非空绝不播种，删除后空库重启按同一语义复播 |
 
 ### 开源工程基础
@@ -419,17 +419,25 @@ Release/审计/证据、Archive 与 Contributing 规范均已落地；“用户�
 
 尚未关闭的验收：
 
-- [ ] 浏览器页面的真实交互、摘要及工具调用全链路联调；真实宿主接入项目尚未选定。
-- [ ] 两协议的图片、工具交错、取消、错误、重启后续接以及不兼容历史矩阵形成可重复验证；当前最小真实流不能代表全场景。
-- [ ] 真实浏览器交互与前述关键场景完成验证后才能将此最小阶段标为 ✅；文档链接、Demo 使用说明、五包构建和四份 Starter Bundle 一致性本地已复核。完整模型后台不是该最小阶段的验收条件。
+- [x] 浏览器页面真实交互、两协议工具调用与手动摘要、兼容性拒绝、压缩后双向切换、刷新和 Anthropic JVM 重启后续接已验收；OpenAI HITL 拒绝/批准与生成中取消后继续调用也通过。复现和结果见[Demo 验收](guides/demo-validation.md#多目标-browser-验收复现)。
+- [ ] 真实宿主接入项目尚未选定。
+- [x] 两协议真实图片理解、图片切换和刷新；OpenAI JVM 重启后私有状态续接；Anthropic 真实取消后继续；31 条消息、两图片、两次压缩和 6,599 字符记录的 JVM 精确恢复与真实续接。交错、HTTP/SSE 错误、断流、非法批次和静默取消由显式本机夹具经过真实页面与协议 Adapter 验证；不将受控故障冒称真实供应商故障。
+- [x] 其他不兼容历史以 Core／协议契约检查：保留图片与 Tool 能力拒绝、压缩前缀只留展示、较小窗口拒绝和失败原子性。本轮验证限于两个已部署协议与明确场景，不代表任意模型、百万 token 压力或长期生产运行。
+- [ ] 真实宿主接入完成后才能将此最小阶段标为 ✅；文档链接、Demo 使用说明、五包构建和四份 Starter Bundle 一致性本地已复核。完整模型后台不是该最小阶段的验收条件。
+
+本轮 Browser 验收修复：Anthropic 连续 Tool Result 在 wire 层合并为一条 user 消息；handoff 的 estimated 基线仅估算工作消息，工具基线为 0；思考工具链缺少目标协议私有状态时在保存前拒绝；OpenAI 合法工具别名与原名反查保持完整 Tool 身份。补回被 `target/` 忽略规则遗漏的 Router 回归源文件。Corretto 8 干净全 Reactor 281 tests、Web 五包 262 tests 通过。
+
+- [x] BV-01：终态中的未完成模型／Tool 子行显示取消或失败，只有活动执行显示进行中；保留已完成行的结果与真实耗时，不补造 endedAt、stopReason 或工具结果。展示回归和两协议页面取消／失败验收通过，Call Trace Bundle 同步。
+
+本次补验收还修复两项实测缺陷：Anthropic 按每个内容块 index 独立收集增量，支持交错与逆序关闭，私有思考按原编号顺序发布；MVC 模型 SSE 发送初始及每五秒的注释心跳，在静默上游期间检测客户端断开并取消原调用，所有终态释放任务、容器关闭释放调度器，取消句柄在会话锁外调用。真实 Servlet TCP 断开回归检查唯一取消与 `ABORTED` 审计；Corretto 8 全 Reactor 293 tests、Web 五包 264 tests 通过。复现与实际结果见[补验收记录](guides/demo-validation.md#bv-01-与协议矩阵补验收)。
 
 决策理由与边界见[ADR-005](architecture/adr/0005-model-target-routing-and-switching.md)。2026-08-29 的[完整后台设计稿](architecture/designs/model-target-registry-and-switching.md)作为历史候选保留，不代表当前实施方案。
 
 ### R2 — Anthropic Messages 协议与独立状态重置（部分实施）
 
 - [x] `anthropic-messages` Adapter 接入相同 Catalog/Router，映射请求、流式事件、工具别名、usage 与独立 `ModelState.format`；带签名 thinking 只保存在私有状态。
-- [x] DeepSeek Flash Anthropic 兼容接口经 Demo Starter 收到完整结构化流及一次真实工具调用，工具别名映射恢复原名；本地协议契约覆盖 64 字符别名、签名续接及断流拒绝。
-- [ ] 工具交错、图片、取消、错误与带私有状态的长期恢复真实端到端验证；跨协议空状态 handoff 与重新读取已通过。
+- [x] DeepSeek Flash Anthropic 兼容接口经真实 Browser 完成双工具调用、结果回填、最终回答、手动摘要与 JVM 重启后签名状态续接；本地协议契约覆盖 64 字符别名、批量结果、签名续接及断流拒绝。
+- [x] 图片、真实取消后继续、长记录／多检查点／私有状态重启续接已通过真实 DeepSeek Browser 验收；工具交错、逆序关闭、错误与静默断开通过受控上游页面矩阵验证。签名不进入公共内容，非法流不提交部分状态；长期生产规模仍不在本次验收证据内。
 - [ ] 独立“仅重置 ModelState”操作仍暂缓；普通续跑格式不匹配或过期必须明确失败，不自动无状态重试。其需求和 API 另行评审。
 
 ### R3 — OpenAI Responses HTTP Provider（暂缓，依赖 R1.8）
@@ -519,6 +527,8 @@ Prompts、Tasks、Sampling、Vault/KMS 默认实现也不在当前版本范围�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-03 | 修复 BV-01 的终态子行显示；补真实两协议图片、OpenAI JVM 私有状态恢复、Anthropic 取消、长记录与两次压缩后的 31 条消息精确恢复。新增显式本机协议夹具，验证交错、HTTP/SSE 错误、断流、非法批次和取消后继续；实测修复 Anthropic 交错解析及 MVC 静默 SSE 上游未取消，补真实 Servlet 断开测试。Corretto 8 全 Reactor 293、Web 264 tests 通过，Bundle 与指南同步；真实宿主尚未选定，后台／Responses／独立状态重置继续暂缓。 |
+| 2026-10-03 | 在 `f117e7e` 基线上执行真实 Browser 验收并修复四项阻断：Anthropic 批量 Tool Result、handoff estimated 工具基线、私有思考工具历史切换预检、OpenAI 工具别名。验证真实工具循环、手动压缩与切换、刷新/Anthropic JVM 续接、OpenAI HITL 拒绝/批准、取消后继续；补回被忽略的 Router 测试。Corretto 8 clean verify 281 tests、Web 262 tests 通过；登记 BV-01 终态模型子行展示问题，剩余协议矩阵与真实宿主仍未完成。 |
 | 2026-09-25 | 修正总体进度快照中遗留的“R1.8 仍为 Proposed”表述，使状态与本页 R1.8 范围和未完成验收一致；不改变实施范围或验收条件。提交前复验 Corretto 8 全 Reactor 276 tests、Web 五包 262 tests、五包构建、四份 Bundle 一致性和文档相对链接。 |
 | 2026-09-24 | R1.8 最小部署目录、统一路由、会话目标与显式 handoff 已实施；R2 Anthropic Messages Adapter 接入，同一 DeepSeek Flash 的两种接口经 Demo 登录和 Starter SSE 返回完整 `message-stop`，Anthropic 真实工具调用恢复原名并以 `tool-use` 结束，会话 handoff 后重新读取保留历史与新目标。Corretto 8 全 Reactor 276 tests、Web 五包 262 tests、五包构建、四份 Bundle 一致性与文档相对链接检查均通过；真实宿主项目未选定，完整端到端协议矩阵、模型 Admin/JDBC 管理和远程 CI 仍待验收。ADR-005 接受新的配置边界，旧完整后台设计稿降为历史候选。 |
 | 2026-09-06 | 修复后续复审四项缺口：Tool Result 新增必填 execution，删除 Controller/Engine 临时集合协议，从完整历史恢复人工核实约束，覆盖取消后普通聊天保存与加载、拒绝和压缩前缀；Runtime 关闭执行门后同步交付最终消息，Controller 订阅重入停止旧快照广播，异常回调不会使 result 挂起；usage 新增必填 toolDefinitionTokens，保存基线覆盖目录、只计本轮增长差额；MCP 无密钥凭据摘要改为独立共享密钥 HMAC-SHA-256，补密钥配置、轮换与非法值验证。同步 Browser/Java/HTTP/JDBC 严格契约、指南、架构/ADR、Demo 与启动说明；Corretto 8 干净全 Reactor 273 tests、Web 五包 260 tests、五包构建和四份 Bundle 字节一致通过；旧会话迁移与密钥部署条件明确记录，真实宿主仍待选定 |

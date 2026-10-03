@@ -27,6 +27,10 @@ import io.patchbridge.agent.core.model.ModelState;
 import io.patchbridge.agent.core.model.AgentMessage;
 import io.patchbridge.agent.core.model.target.*;
 import io.patchbridge.agent.core.compaction.ContextCompactionSettings;
+import io.patchbridge.agent.core.compaction.ModelInputEstimator;
+import io.patchbridge.agent.core.model.ContentBlock;
+import io.patchbridge.agent.core.model.MessageRole;
+import io.patchbridge.agent.core.model.TextBlock;
 import io.patchbridge.agent.core.model.ModelRequest;
 import io.patchbridge.agent.core.model.ModelStopReason;
 import io.patchbridge.agent.core.model.ModelStreamListener;
@@ -296,7 +300,7 @@ class PatchBridgeAgentStarterIntegrationTest {
                 .andExpect(jsonPath("$.targets[0].configuration.keepRecentTokens").value(20000));
     }
 
-    /** 会话切换必须由服务端历史生成候选，清除私有状态并禁止普通保存切回旧目标。 */
+    /** 携带真实工具目录的切换只保存消息估算基线，清除私有状态并禁止普通保存切回旧目标。 */
     @Test
     void savedModelHandoffPreservesHistoryAndRequiresExplicitSwitch() throws Exception {
         login("ai:chat:use");
@@ -318,12 +322,18 @@ class PatchBridgeAgentStarterIntegrationTest {
         mockMvc.perform(post("/ai/conversations/" + id + "/model-target")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"revision\":0,\"target\":{\"targetId\":\"fake-messages\","
-                                + "\"routingRevision\":1},\"tools\":[]}"))
+                                + "\"routingRevision\":1},\"tools\":[{\"name\":\"local.echo\","
+                                + "\"description\":\"回显文本\",\"inputSchema\":{\"type\":\"object\"}}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conversation.revision").value(1))
                 .andExpect(jsonPath("$.conversation.title").value("切换测试"))
                 .andExpect(jsonPath("$.context.modelTarget.targetId").value("fake-messages"))
                 .andExpect(jsonPath("$.context.messages[0].blocks[0].text").value("原始问题"))
+                .andExpect(jsonPath("$.context.modelContext.usage.source").value("estimated"))
+                .andExpect(jsonPath("$.context.modelContext.usage.toolDefinitionTokens").value(0))
+                .andExpect(jsonPath("$.context.modelContext.usage.totalTokens").value(
+                        ModelInputEstimator.estimateMessages(Collections.singletonList(new AgentMessage(
+                                "u1", MessageRole.USER, Collections.<ContentBlock>singletonList(new TextBlock("原始问题")))))))
                 .andExpect(jsonPath("$.context.modelContext.modelState").value(org.hamcrest.Matchers.nullValue()));
 
         String oldContext = objectMapper.readTree(source).path("context").toString();

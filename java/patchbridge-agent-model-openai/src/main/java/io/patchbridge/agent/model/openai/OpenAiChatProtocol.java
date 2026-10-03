@@ -17,9 +17,11 @@ import io.patchbridge.agent.core.model.ModelStopReason;
 import io.patchbridge.agent.core.model.ModelStreamListener;
 import io.patchbridge.agent.core.model.ModelToolDefinition;
 import io.patchbridge.agent.core.model.ModelUsage;
+import io.patchbridge.agent.core.model.ReasoningBlock;
 import io.patchbridge.agent.core.model.TextBlock;
 import io.patchbridge.agent.core.model.ToolCallBlock;
 import io.patchbridge.agent.core.model.ToolResultBlock;
+import io.patchbridge.agent.core.model.target.ModelTargetException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,6 +59,7 @@ public final class OpenAiChatProtocol {
 
     /** 把领域请求编码为上游请求，并返回仍与当前历史有关的连续状态。 responseMessageId 和消息 id 只用于本地状态关联，绝不会写入请求 JSON。 */
     public PreparedRequest prepare(ModelRequest request, String model) {
+        OpenAiToolNames toolNames = new OpenAiToolNames(request);
         Map<String, String> incomingReasoning = readReasoningState(request.getModelState());
         Map<String, String> retainedReasoning = new LinkedHashMap<String, String>();
         Map<String, Object> body = new LinkedHashMap<String, Object>();
@@ -67,13 +70,13 @@ public final class OpenAiChatProtocol {
                 Collections.<String, Object>singletonMap("include_usage", Boolean.TRUE));
         List<Map<String, Object>> messages = new ArrayList<Map<String, Object>>();
         for (AgentMessage message : request.getMessages()) {
-            encodeMessage(message, incomingReasoning, retainedReasoning, messages);
+            encodeMessage(message, incomingReasoning, retainedReasoning, messages, toolNames);
         }
         body.put("messages", messages);
         if (!request.getTools().isEmpty()) {
             List<Map<String, Object>> tools = new ArrayList<Map<String, Object>>();
             for (ModelToolDefinition tool : request.getTools()) {
-                tools.add(encodeTool(tool));
+                tools.add(encodeTool(tool, toolNames));
             }
             body.put("tools", tools);
         }
@@ -88,7 +91,8 @@ public final class OpenAiChatProtocol {
 
     /** 创建本次上游流的有状态解码器。 */
     public Decoder decoder(ModelRequest request, Map<String, String> retainedReasoning) {
-        return new Decoder(json, request.getResponseMessageId(), retainedReasoning);
+        return new Decoder(json, request.getResponseMessageId(), retainedReasoning,
+                new OpenAiToolNames(request));
     }
 
     /**
@@ -116,7 +120,8 @@ public final class OpenAiChatProtocol {
             AgentMessage message,
             Map<String, String> incoming,
             Map<String, String> retained,
-            List<Map<String, Object>> output) {
+            List<Map<String, Object>> output,
+            OpenAiToolNames toolNames) {
         if (message.getRole() == MessageRole.TOOL) {
             for (ContentBlock block : message.getBlocks()) {
                 output.add(encodeToolResult((ToolResultBlock) block));
@@ -138,14 +143,19 @@ public final class OpenAiChatProtocol {
             }
         }
         if (message.getRole() == MessageRole.ASSISTANT && hasToolCall(message)) {
+            String reasoning = incoming.get(message.getId());
+            if (reasoning == null && hasReasoning(message)) {
+                throw new ModelTargetException(
+                        "MODEL_TARGET_INCOMPATIBLE",
+                        "工具思考历史缺少目标协议的私有续接状态，请在原模型压缩后再切换，或新建会话");
+            }
             List<Map<String, Object>> calls = new ArrayList<Map<String, Object>>();
             for (ContentBlock block : message.getBlocks()) {
                 if (block instanceof ToolCallBlock) {
-                    calls.add(encodeToolCall((ToolCallBlock) block));
+                    calls.add(encodeToolCall((ToolCallBlock) block, toolNames));
                 }
             }
             encoded.put("tool_calls", calls);
-            String reasoning = incoming.get(message.getId());
             if (reasoning != null) {
                 encoded.put("reasoning_content", reasoning);
                 retained.put(message.getId(), reasoning);
@@ -190,9 +200,9 @@ public final class OpenAiChatProtocol {
     }
 
     /** 编码已完成工具调用，参数对象在协议边界重新序列化为厂商 JSON 字符串。 */
-    private Map<String, Object> encodeToolCall(ToolCallBlock block) {
+    private Map<String, Object> encodeToolCall(ToolCallBlock block, OpenAiToolNames toolNames) {
         Map<String, Object> function = new LinkedHashMap<String, Object>();
-        function.put("name", block.getName());
+        function.put("name", toolNames.encode(block.getName()));
         try {
             function.put("arguments", json.writeValueAsString(block.getInput()));
         } catch (JsonProcessingException e) {
@@ -224,10 +234,10 @@ public final class OpenAiChatProtocol {
     }
 
     /** 编码厂商 function tool 包装。 */
-    private static Map<String, Object> encodeTool(ModelToolDefinition tool) {
+    private static Map<String, Object> encodeTool(ModelToolDefinition tool, OpenAiToolNames toolNames) {
         Map<String, Object> function = new LinkedHashMap<String, Object>();
-        function.put("name", tool.getName());
-        function.put("description", tool.getDescription());
+        function.put("name", toolNames.encode(tool.getName()));
+        function.put("description", toolNames.describe(tool));
         function.put("parameters", tool.getInputSchema());
         Map<String, Object> wrapper = new LinkedHashMap<String, Object>();
         wrapper.put("type", "function");
@@ -251,6 +261,14 @@ public final class OpenAiChatProtocol {
             if (block instanceof ToolCallBlock) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    /** 思考展示块不能替代协议私有状态；工具续接必须保留原始 reasoning。 */
+    private static boolean hasReasoning(AgentMessage message) {
+        for (ContentBlock block : message.getBlocks()) {
+            if (block instanceof ReasoningBlock) return true;
         }
         return false;
     }
@@ -325,6 +343,9 @@ public final class OpenAiChatProtocol {
         /** JSON 解码器。 */
         private final ObjectMapper json;
 
+        /** 本次请求的工具身份映射，别名不能进入框架事件。 */
+        private final OpenAiToolNames toolNames;
+
         /** 当前响应稳定消息 ID。 */
         private final String responseMessageId;
 
@@ -365,7 +386,9 @@ public final class OpenAiChatProtocol {
         private Decoder(
                 ObjectMapper json,
                 String responseMessageId,
-                Map<String, String> retainedReasoning) {
+                Map<String, String> retainedReasoning,
+                OpenAiToolNames toolNames) {
+            this.toolNames = toolNames;
             this.json = json;
             this.responseMessageId = responseMessageId;
             this.reasoningByMessageId = new LinkedHashMap<String, String>(retainedReasoning);
@@ -531,7 +554,7 @@ public final class OpenAiChatProtocol {
                         new ModelBlockStartEvent(
                                 index,
                                 ModelBlockStartEvent.Block.toolCall(
-                                        stream.callId.toString(), stream.name.toString())));
+                                        stream.callId.toString(), toolNames.decode(stream.name.toString()))));
             }
             if (stream.blockIndex != null && stream.pendingArguments.length() > 0) {
                 String delta = stream.pendingArguments.toString();

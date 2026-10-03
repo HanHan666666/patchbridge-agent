@@ -25,7 +25,7 @@
 | 404 | <code>MODEL_TARGET_NOT_FOUND</code> | 目标 ID 不在目录 |
 | 409 | <code>CONVERSATION_CONFLICT</code> | 会话 revision 冲突 |
 | 409 | <code>MODEL_TARGET_DISABLED</code> / <code>MODEL_TARGET_REVISION_MISMATCH</code> | 目标已停用或配置修订与请求不符 |
-| 409 | <code>MODEL_TARGET_MISMATCH</code> / <code>MODEL_TARGET_INCOMPATIBLE</code> | 普通保存试图换目标，或目标不能原样编码工作上下文 |
+| 409 | <code>MODEL_TARGET_MISMATCH</code> / <code>MODEL_TARGET_INCOMPATIBLE</code> | 普通保存试图换目标，或目标不能原样编码工作上下文（包括思考工具链缺少目标协议私有续接状态）；失败不保存切换 |
 | 409 | <code>TOOL_VERSION_MISMATCH</code> | Tool 定义/路由版本引用已过期，需重新发现工具 |
 | 409 | <code>MCP_CONFIG_CONFLICT</code> | MCP 名称或 revision 冲突 |
 | 409 | <code>MCP_CONFIG_READ_ONLY</code> | properties 模式写操作 |

@@ -23,6 +23,7 @@ Widget 元素用 <code>call-trace="memory|persistent"</code>，Headless 工厂�
 
 - 按 Execution 展示用户输入、模型调用、Tool 调用、确认、错误、耗时和 token；
 - 模型调用只有在完整 <code>message-stop</code> 后才算完成；取消、错误或不完整流不是完成；
+- 整轮已取消或失败时，尚未封闭的模型／Tool 子行也显示该终态；只有活动执行显示进行中。展示层不补造子行的结束时间、停止原因或工具结果，已完成子行仍按真实结果与耗时显示；
 - 轨迹 schema v3 直接保存 Runtime Outcome：自然完成、<code>max-tokens</code> 截断和主动取消不再共用一个布尔值，截断终态必须与最后模型记录的 stopReason 一致；
 - 首 token 是首个非空 text、reasoning 或 Tool 参数增量；空增量不计；
 - 首 token 延迟和输出阶段耗时使用 <code>performance.now()</code> 语义的单调时钟；非有限、负值、回退或时序不一致的数据不应生成有效性能指标；

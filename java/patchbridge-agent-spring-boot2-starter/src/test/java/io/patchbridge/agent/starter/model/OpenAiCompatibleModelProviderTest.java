@@ -88,7 +88,7 @@ class OpenAiCompatibleModelProviderTest {
                                     + " {\"choices\":[{\"delta\":{\"reasoning_content\":\"先查\"}}]}\n\n"
                                     + "data:"
                                     + " {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
-                                    + "\"id\":\"call-new\",\"function\":{\"name\":\"local.echo\",\"arguments\":\"{\\\"text\\\":\\\"hi\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":4,\"total_tokens\":14}}\n\n"
+                                    + "\"id\":\"call-new\",\"function\":{\"name\":\"patchbridge_tool_0\",\"arguments\":\"{\\\"text\\\":\\\"hi\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":4,\"total_tokens\":14}}\n\n"
                                     + "data: [DONE]\n\n"));
         RecordingListener listener = new RecordingListener();
 
@@ -117,7 +117,7 @@ class OpenAiCompatibleModelProviderTest {
         assertEquals(
                 "{\"text\":\"old\"}",
                 body.at("/messages/1/tool_calls/0/function/arguments").asText());
-        assertEquals("local.echo", body.at("/tools/0/function/name").asText());
+        assertEquals("patchbridge_tool_0", body.at("/tools/0/function/name").asText());
         assertEquals("object", body.at("/tools/0/function/parameters/type").asText());
         assertFalse(body.toString().contains("展示摘要"));
         assertFalse(body.toString().contains("assistant-prev"));

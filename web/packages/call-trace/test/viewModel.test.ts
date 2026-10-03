@@ -178,6 +178,8 @@ describe('调用轨迹展示模型', () => {
 
   it('拒绝确认与 Tool 业务错误使用错误态，运行中记录不伪造耗时', () => {
     const trace = sampleTrace({
+      endedAt: null,
+      outcome: null,
       records: Object.freeze([
         Object.freeze({
           type: 'confirmation',
@@ -223,6 +225,43 @@ describe('调用轨迹展示模型', () => {
       firstTokenLabel: '',
       tokenSpeedLabel: '',
     });
+  });
+
+  it.each([
+    { outcome: { type: 'cancelled' } as const, failed: null, label: '已取消', isError: false },
+    { outcome: null, failed: { code: 'MODEL_PROTOCOL_ERROR', message: '坏帧' },
+      label: '失败（MODEL_PROTOCOL_ERROR）', isError: true },
+  ])('整轮 $label 时未封闭模型和工具行停止显示进行中，完成记录保持真实结果', ({
+    outcome, failed, label, isError,
+  }) => {
+    const completed = sampleTrace();
+    const model = completed.records[1];
+    const tool = completed.records[2];
+    if (model?.type !== 'model-call' || tool?.type !== 'tool-call') {
+      throw new Error('测试数据构造错误');
+    }
+    const interrupted = sampleTrace({
+      outcome,
+      failed,
+      records: Object.freeze([
+        model,
+        Object.freeze({ ...model, callIndex: 2, responseMessageId: 'pending-model',
+          endedAt: null, stopReason: null, usage: null, text: '', reasoning: '',
+          firstTokenLatencyMs: null, outputDurationMs: null, toolCallIds: Object.freeze([]) }),
+        Object.freeze({ ...tool, callId: 'pending-tool', endedAt: null, resultText: '', isError: null }),
+      ]),
+    });
+    const before = JSON.stringify(interrupted);
+    const rows = toTraceGroups(snapshotOf([interrupted]))[0]?.rows ?? [];
+
+    expect(rows[0]).toMatchObject({ running: false, durationLabel: '1,100 ms',
+      summary: '我先查询设备。', isError: false });
+    expect(rows[1]).toMatchObject({ running: false, summary: label,
+      durationLabel: label, isError });
+    expect(rows[2]).toMatchObject({ running: false, durationLabel: label, isError });
+    expect(toDetailSections(rows[2]!.record).find(section => section.title === '结果')?.text)
+      .toBe('（未收到稳定结果）');
+    expect(JSON.stringify(interrupted)).toBe(before);
   });
 
   it('用户输入摘要合并空白并限制为单行长度', () => {

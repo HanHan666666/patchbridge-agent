@@ -1,6 +1,7 @@
 # --- Java ---
 target/
 !java/patchbridge-agent-core/src/main/java/io/patchbridge/agent/core/model/target/
+!java/patchbridge-agent-core/src/test/java/io/patchbridge/agent/core/model/target/
 *.class
 *.jar
 !.mvn/wrapper/maven-wrapper.jar

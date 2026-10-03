@@ -29,7 +29,7 @@ export interface TraceRecordRow {
   readonly summary: string;
   /** 开始时刻标签（HH:mm:ss）。 */
   readonly timeLabel: string;
-  /** 耗时标签；未知或进行中为 '—' / '进行中'。 */
+  /** 已完成调用显示真实耗时；未封闭调用按整轮状态显示进行中、取消或失败。 */
   readonly durationLabel: string;
   /** token 用量标签（↑输入 ↓输出）；无用量为空串。 */
   readonly tokenLabel: string;
@@ -37,9 +37,9 @@ export interface TraceRecordRow {
   readonly firstTokenLabel: string;
   /** 首 token 后的平均输出速度；缺少 usage 或有效输出耗时时为空串。 */
   readonly tokenSpeedLabel: string;
-  /** 是否以失败呈现（Tool 业务错误）。 */
+  /** Tool 业务错误或整轮失败时未封闭的调用以失败呈现。 */
   readonly isError: boolean;
-  /** 是否进行中（缺少完成时刻）。 */
+  /** 调用与整轮均未封闭时才表示进行中；中断不补造完成事实。 */
   readonly running: boolean;
 }
 
@@ -110,25 +110,25 @@ export function toRecordRow(
       return {
         ...base,
         kindLabel: `模型调用 #${record.callIndex}`,
-        summary: modelCallSummary(record),
-        durationLabel: record.endedAt == null ? '进行中' : formatDuration(record.startedAt, record.endedAt),
+        summary: modelCallSummary(trace, record),
+        durationLabel: callDurationLabel(trace, record),
         tokenLabel: formatUsage(record.usage),
         firstTokenLabel: formatFirstTokenLatency(record.firstTokenLatencyMs),
         tokenSpeedLabel: formatTokenSpeed(record.usage, record.outputDurationMs),
-        isError: false,
-        running: record.endedAt == null,
+        isError: record.endedAt == null && trace.failed != null,
+        running: record.endedAt == null && trace.endedAt == null,
       };
     case 'tool-call':
       return {
         ...base,
         kindLabel: 'Tool 调用',
         summary: record.toolName,
-        durationLabel: record.endedAt == null ? '进行中' : formatDuration(record.startedAt, record.endedAt),
+        durationLabel: callDurationLabel(trace, record),
         tokenLabel: '',
         firstTokenLabel: '',
         tokenSpeedLabel: '',
-        isError: record.isError === true,
-        running: record.endedAt == null,
+        isError: record.isError === true || (record.endedAt == null && trace.failed != null),
+        running: record.endedAt == null && trace.endedAt == null,
       };
     case 'confirmation':
       return {
@@ -172,7 +172,7 @@ export function toDetailSections(record: CallTraceRecord): readonly TraceDetailS
           title: '结果',
           text: record.resultText.length > 0
             ? record.resultText
-            : (record.endedAt == null ? '（进行中）' : ''),
+            : (record.endedAt == null ? '（未收到稳定结果）' : ''),
         },
       ];
     case 'confirmation':
@@ -336,8 +336,29 @@ function userInputSummary(record: UserInputTraceRecord): string {
   return record.imageCount > 0 ? `${text} + ${record.imageCount} 张图片` : text;
 }
 
-/** 模型调用摘要：优先展示正文片段，其次停止原因。 */
-function modelCallSummary(record: ModelCallTraceRecord): string {
+/** 未封闭调用复用整轮终态；自然完成却缺少调用完成事实属于非法轨迹。 */
+function incompleteCallLabel(trace: ExecutionTrace): string {
+  if (trace.endedAt == null || trace.failed != null || trace.outcome?.type === 'cancelled') {
+    return traceStatusLabel(trace);
+  }
+  throw new Error(`轨迹 ${trace.traceId} 已正常结束但调用未封闭`);
+}
+
+/** 仅已封闭调用展示真实耗时，中断调用不能用整轮结束时刻伪造完成时刻。 */
+function callDurationLabel(
+  trace: ExecutionTrace,
+  record: Extract<CallTraceRecord, { type: 'model-call' | 'tool-call' }>,
+): string {
+  return record.endedAt == null
+    ? incompleteCallLabel(trace)
+    : formatDuration(record.startedAt, record.endedAt);
+}
+
+/** 模型调用摘要：未封闭的终态调用明确显示中断，其余优先展示稳定内容。 */
+function modelCallSummary(trace: ExecutionTrace, record: ModelCallTraceRecord): string {
+  if (record.endedAt == null && trace.endedAt != null) {
+    return incompleteCallLabel(trace);
+  }
   if (record.text.length > 0) {
     return compact(record.text, 60);
   }

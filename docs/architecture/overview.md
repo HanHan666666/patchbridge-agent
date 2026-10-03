@@ -420,7 +420,7 @@ Browser 与 Java Core 只使用结构化事件：
 - 流内标准 `error`。
 
 OpenAI Chat 的 `choices`、`tool_calls`、`reasoning_content` 和 `[DONE]` 只能存在于对应
-Provider Adapter；Anthropic Messages 的具名 SSE、`thinking` 签名与工具别名也只在其协议内核和私有 `ModelState` 中。Provider 负责：
+Provider Adapter；Anthropic Messages 的具名 SSE 与 `thinking` 签名也只在其协议内核和私有 `ModelState` 中。两种协议的工具别名都由各自协议内核编码、反查，公开 Tool 名称与历史不随供应商字符集限制改变。Anthropic 把连续 Tool Result 合为调用后的一条 user wire message，Core 仍逐个保存真实 Tool 消息。Provider 负责：
 
 1. 编码目标厂商请求；
 2. 剥离框架消息 ID；

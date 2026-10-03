@@ -21,6 +21,7 @@ import io.patchbridge.agent.core.model.ModelBlockStartEvent;
 import io.patchbridge.agent.core.model.ModelCall;
 import io.patchbridge.agent.core.model.ModelMessageStopEvent;
 import io.patchbridge.agent.core.model.ModelRequest;
+import io.patchbridge.agent.core.model.ModelToolDefinition;
 import io.patchbridge.agent.core.model.ModelResponse;
 import io.patchbridge.agent.core.model.ModelState;
 import io.patchbridge.agent.core.model.ModelStopReason;
@@ -86,12 +87,17 @@ class WebFluxOpenAiCompatibleModelProviderTest {
                                             "data:"
                                                 + " {\"choices\":[{\"delta\":{\"reasoning_content\":\"计划\"}}]}\n\n"
                                                 + "data:"
-                                                + " {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"local.echo\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3,\"total_tokens\":12}}\n\n"
+                                                + " {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"patchbridge_tool_0\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3,\"total_tokens\":12}}\n\n"
                                                 + "data: [DONE]\n\n"));
                         });
         RecordingListener listener = new RecordingListener();
 
-        provider(client).stream(simpleRequest(), listener);
+        ModelRequest base = simpleRequest();
+        ModelRequest request = new ModelRequest(base.getResponseMessageId(), REF,
+                base.getMessages(), Collections.singletonList(new ModelToolDefinition("local.echo",
+                        "回显", Collections.<String, Object>singletonMap("type", "object"))),
+                null, null, null);
+        provider(client).stream(request, listener);
 
         assertTrue(listener.awaitTerminal());
         assertEquals(7, listener.events.size());

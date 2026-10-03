@@ -41,7 +41,8 @@ public final class ModelHandoffService {
             throw new ModelTargetException("MODEL_TARGET_INCOMPATIBLE", "目标不支持工具调用");
         }
         int toolTokens = ModelInputEstimator.estimateToolDefinitions(tools);
-        long tokens = (long) ModelInputEstimator.estimateMessages(working) + toolTokens;
+        long messageTokens = ModelInputEstimator.estimateMessages(working);
+        long tokens = messageTokens + toolTokens;
         // 本次目录与真实工作消息一起预检；失败不保存任何目标或上下文变更。
         if (tokens
                 > target.getSettings().getContextWindowTokens()
@@ -50,14 +51,15 @@ public final class ModelHandoffService {
                     "MODEL_TARGET_CONTEXT_TOO_LARGE", "当前历史超过目标模型窗口，原会话保持不变");
         }
         List<AgentMessage> messages = source.getMessages();
+        // Estimated 基线只覆盖消息；Browser 在下一次出站前另计当前工具目录，避免重复计量。
         ModelContextUsage usage =
                 messages.isEmpty()
                         ? null
                         : new ModelContextUsage(
-                                tokens,
+                                messageTokens,
                                 ModelContextUsage.Source.ESTIMATED,
                                 messages.get(messages.size() - 1).getId(),
-                                toolTokens);
+                                0);
         return new ConversationContext(
                 messages,
                 ref,

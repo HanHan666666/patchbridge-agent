@@ -1,5 +1,6 @@
 package io.patchbridge.agent.model.openai;
 
+import io.patchbridge.agent.core.model.target.ModelTargetException;
 import io.patchbridge.agent.core.model.target.ModelTargetRef;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -11,6 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.patchbridge.agent.core.error.ModelGatewayException;
 import io.patchbridge.agent.core.model.AgentMessage;
 import io.patchbridge.agent.core.model.ContentBlock;
+import io.patchbridge.agent.core.model.ImageBlock;
+import io.patchbridge.agent.core.model.ImageSource;
 import io.patchbridge.agent.core.model.MessageRole;
 import io.patchbridge.agent.core.model.ModelBlockDeltaEvent;
 import io.patchbridge.agent.core.model.ModelBlockStartEvent;
@@ -18,9 +21,11 @@ import io.patchbridge.agent.core.model.ModelBlockStopEvent;
 import io.patchbridge.agent.core.model.ModelMessageStopEvent;
 import io.patchbridge.agent.core.model.ModelRequest;
 import io.patchbridge.agent.core.model.ModelState;
+import io.patchbridge.agent.core.model.ModelToolDefinition;
 import io.patchbridge.agent.core.model.ModelStopReason;
 import io.patchbridge.agent.core.model.ModelStreamEvent;
 import io.patchbridge.agent.core.model.ModelStreamListener;
+import io.patchbridge.agent.core.model.ReasoningBlock;
 import io.patchbridge.agent.core.model.TextBlock;
 import io.patchbridge.agent.core.model.ToolCallBlock;
 import io.patchbridge.agent.core.model.ToolResultBlock;
@@ -56,6 +61,111 @@ class OpenAiChatProtocolContractTest {
     /** 被测的无状态 OpenAI Chat 协议内核。 */
     private final OpenAiChatProtocol protocol = new OpenAiChatProtocol(JSON);
 
+    /** 两种中立图片来源必须映射为准确的 OpenAI image_url，不泄漏消息身份。 */
+    @Test
+    void encodesBothImageSources() {
+        AgentMessage user = new AgentMessage("image-user", MessageRole.USER,
+                Arrays.<ContentBlock>asList(new TextBlock("识别图片"),
+                        new ImageBlock(ImageSource.url("https://example.com/image.png")),
+                        new ImageBlock(ImageSource.base64("image/png", "AQID"))));
+        JsonNode body = JSON.valueToTree(protocol.prepare(
+                request("image-response", Collections.singletonList(user), null), "deepseek-flash").getBody());
+        assertEquals("image_url", body.at("/messages/0/content/1/type").asText());
+        assertEquals("https://example.com/image.png", body.at("/messages/0/content/1/image_url/url").asText());
+        assertEquals("data:image/png;base64,AQID", body.at("/messages/0/content/2/image_url/url").asText());
+        assertFalse(body.toString().contains("image-user"));
+    }
+
+    /** 上游 index 与公开 index 可不同；交错的身份、别名与参数必须逐工具正确复原。 */
+    @Test
+    void interleavedToolFragmentsKeepTheirIdentityAndArguments() throws Exception {
+        ModelRequest base = simpleRequest("interleaved");
+        ModelRequest request = new ModelRequest(base.getResponseMessageId(), base.getModelTarget(),
+                base.getMessages(), Arrays.asList(
+                        new ModelToolDefinition("local.echo", "回显", Collections.<String, Object>singletonMap("type", "object")),
+                        new ModelToolDefinition("local.lookup", "查询", Collections.<String, Object>singletonMap("type", "object"))),
+                null, null, null);
+        RecordingListener listener = new RecordingListener();
+        OpenAiChatProtocol.Decoder decoder = decoder(request);
+        toolFragment(decoder, listener, 0, "call-", "patchbridge_tool_", null);
+        toolFragment(decoder, listener, 1, "call-b", "patchbridge_tool_1", "{\"workshop\":\"");
+        toolFragment(decoder, listener, 0, "a", "0", "{\"serial\":\"");
+        toolFragment(decoder, listener, 1, null, null, "B-2\"}");
+        toolFragment(decoder, listener, 0, null, null, "A-1\"}");
+        assertEquals(0L, countMessageStops(listener.events));
+        decoder.accept("{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],"
+                + "\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3,\"total_tokens\":12}}", listener);
+        decoder.finish(listener);
+        Map<Integer, String> callIds = new LinkedHashMap<Integer, String>();
+        Map<String, StringBuilder> arguments = new LinkedHashMap<String, StringBuilder>();
+        Map<String, String> names = new LinkedHashMap<String, String>();
+        for (ModelStreamEvent event : listener.events) {
+            if (event instanceof ModelBlockStartEvent) {
+                ModelBlockStartEvent start = (ModelBlockStartEvent) event;
+                String id = start.getBlock().getCallId();
+                callIds.put(start.getIndex(), id);
+                names.put(id, start.getBlock().getName());
+                arguments.put(id, new StringBuilder());
+            } else if (event instanceof ModelBlockDeltaEvent) {
+                ModelBlockDeltaEvent delta = (ModelBlockDeltaEvent) event;
+                arguments.get(callIds.get(delta.getIndex())).append(delta.getDelta().getArgumentsDelta());
+            }
+        }
+        assertEquals("local.echo", names.get("call-a"));
+        assertEquals("local.lookup", names.get("call-b"));
+        assertEquals("{\"serial\":\"A-1\"}", arguments.get("call-a").toString());
+        assertEquals("{\"workshop\":\"B-2\"}", arguments.get("call-b").toString());
+        assertEquals(1L, countMessageStops(listener.events));
+    }
+
+    /** 构造一条真实形状的工具分片；null 字段表示上游本次没有再次发送身份。 */
+    private static void toolFragment(OpenAiChatProtocol.Decoder decoder, RecordingListener listener,
+            int index, String id, String name, String arguments) throws Exception {
+        ObjectNode chunk = JSON.createObjectNode();
+        ObjectNode call = chunk.putArray("choices").addObject().putObject("delta")
+                .putArray("tool_calls").addObject();
+        call.put("index", index);
+        if (id != null) call.put("id", id);
+        ObjectNode function = call.putObject("function");
+        if (name != null) function.put("name", name);
+        if (arguments != null) function.put("arguments", arguments);
+        decoder.accept(JSON.writeValueAsString(chunk), listener);
+    }
+
+    /** 含思考的工具历史缺失本协议状态时必须在出站前失败，不能从展示块补造。 */
+    @Test
+    void rejectsReasoningToolHistoryWithoutOwnedState() {
+        AgentMessage assistant =
+                new AgentMessage(
+                        "a1",
+                        MessageRole.ASSISTANT,
+                        Arrays.<ContentBlock>asList(
+                                new ReasoningBlock("展示思考"),
+                                new ToolCallBlock(
+                                        "call1",
+                                        "local.echo",
+                                        Collections.<String, Object>emptyMap())));
+        List<AgentMessage> history = Arrays.asList(userMessage(), assistant);
+        ModelTargetException failure =
+                assertThrows(
+                        ModelTargetException.class,
+                        () -> protocol.prepare(request("next", history, null), "gpt-test"));
+        assertEquals("MODEL_TARGET_INCOMPATIBLE", failure.getCode());
+
+        Map<String, Object> encoded =
+                protocol.prepare(
+                                request(
+                                        "next",
+                                        history,
+                                        reasoningState(
+                                                Collections.<String, Object>singletonMap(
+                                                        "a1", "原始协议思考"))),
+                                "gpt-test")
+                        .getBody();
+        assertTrue(encoded.toString().contains("原始协议思考"));
+        assertFalse(encoded.toString().contains("展示思考"));
+    }
+
     /** 文本与思考必须逐事件匹配共享契约，重复 finish 不得产生第二个 message-stop。 */
     @Test
     void decodesSharedTextAndReasoningContractWithUniqueMessageStop() throws Exception {
@@ -90,11 +200,11 @@ class OpenAiChatProtocolContractTest {
 
         decoder.accept(
                 "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
-                        + "\"id\":\"call-\",\"function\":{\"name\":\"local.\"}}]}}]}",
+                        + "\"id\":\"call-\",\"function\":{\"name\":\"patchbridge_tool_\"}}]}}]}",
                 listener);
         decoder.accept(
                 "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
-                        + "\"id\":\"1\",\"function\":{\"name\":\"echo\","
+                        + "\"id\":\"1\",\"function\":{\"name\":\"0\","
                         + "\"arguments\":\"{\\\"serial\"}}]}}]}",
                 listener);
         decoder.accept(
@@ -328,7 +438,7 @@ class OpenAiChatProtocolContractTest {
     /** 构造一条完整 Tool Call 厂商 chunk，可替换结束原因验证决策表。 */
     private static String toolChunk(String finishReason) {
         return "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
-                + "\"id\":\"call-1\",\"function\":{\"name\":\"local.echo\","
+                + "\"id\":\"call-1\",\"function\":{\"name\":\"patchbridge_tool_0\","
                 + "\"arguments\":\"{}\"}}]},\"finish_reason\":\""
                 + finishReason
                 + "\"}],\"usage\":{\"prompt_tokens\":5,"
@@ -350,7 +460,8 @@ class OpenAiChatProtocolContractTest {
                 responseMessageId,
                 new ModelTargetRef("test-openai", 1),
                 messages,
-                Collections.emptyList(),
+                Collections.singletonList(new ModelToolDefinition("local.echo", "回显",
+                        Collections.<String, Object>singletonMap("type", "object"))),
                 state,
                 null,
                 null);

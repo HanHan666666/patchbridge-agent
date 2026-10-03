@@ -16,7 +16,7 @@
 2. 公开身份为 `ModelTargetRef { targetId, routingRevision }`。`routingRevision` 由部署维护者在影响协议、账户、模型、能力或窗口的变更时递增。旧引用失效时明确报错，不自动转到默认目标。多个目标可启用，默认目标只用于新草稿和明确采用默认值的可信 Java 调用；持久化会话保存自身当前引用。
 3. `ModelProviderRouter` 统一执行存在性、启用状态、修订和授权检查。Browser 模型流、摘要、Java `ModelGateway`、目录和 handoff 走同一 Catalog/Router；认证 HTTP 用户与可信 JVM 使用不同的 `ModelAccessContext`。协议通过 `ModelProtocolAdapterFactory` 绑定到各个不可变目标。当前协议为 `openai-chat-completions` 和 `anthropic-messages`。
 4. `ConversationContext` 原子保存完整 `messages + modelTarget + modelContext`。首轮创建携带稳定的完整 Context；普通保存不能改目标。只有显式 handoff 能在当前会话 revision 下更换目标。Browser 只接收脱敏目录，不接收 endpoint 或密钥。
-5. handoff 保留完整可见历史、文本 checkpoint 和 retained 边界，清除旧 Provider 的 `ModelState`，为新窗口重估 usage。目标无法原样编码当前工作消息或预算超限时拒绝，不改旧会话。保存会话从服务端原历史生成候选并以 revision 原子提交；草稿只返回候选，由 Browser 成功后提交状态。运行中的 AgentExecution 不允许切换。
+5. handoff 保留完整可见历史、文本 checkpoint 和 retained 边界，清除旧 Provider 的 `ModelState`，为新窗口重估 usage。目标无法原样编码当前工作消息或预算超限时拒绝，不改旧会话。含思考的工具历史在清除私有状态后无法续接时，必须在保存前拒绝；不能从公开展示思考补造协议状态。用户可先在原目标下压缩，再按保留尾部的实际可表示性重新预检。保存会话从服务端原历史生成候选并以 revision 原子提交；草稿只返回候选，由 Browser 成功后提交状态。运行中的 AgentExecution 不允许切换。
 6. Anthropic Messages 的签名思考块只放在协议私有 `ModelState` 中，公开 ReasoningBlock 仅供展示，不转换为正文。协议解码完整 `message_stop` 后才交付下一状态；取消、断流或错误不产生成功续接状态。普通流和摘要都使用同一目标引用和窗口预算。
 
 ## 原因

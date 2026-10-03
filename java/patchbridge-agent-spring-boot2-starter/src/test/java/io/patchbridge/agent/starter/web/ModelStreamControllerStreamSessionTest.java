@@ -125,6 +125,7 @@ class ModelStreamControllerStreamSessionTest {
         terminal.onEvent(deltaEvent());
         assertEquals(2, mapper.serializedFrames.get(), "终止后不得再发送任何事件帧");
         assertEquals(1, audits.size());
+        controller.destroy();
     }
 
     /** 并发发送测试仍验证真实 Router 到模型流的完整管线。 */

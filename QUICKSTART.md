@@ -315,7 +315,7 @@ public AdminAccessPolicy adminAccessPolicy() {
 两个 E2E 脚本均支持 `E2E_BASE` 环境变量覆盖目标地址（默认 `http://localhost:8080`），
 便于在隔离端口验证而不影响正在运行的演示实例。
 
-仓库不提供 Mock AI API。真实模型 E2E 不进入 CI，避免泄露密钥、自动消耗额度，
+默认 Demo 不提供 Mock AI API。真实模型 E2E 不进入 CI，避免泄露密钥、自动消耗额度，
 也避免把外部网络和供应商可用性变成提交合并的随机条件；模型协议边界由本地单元测试覆盖。
 
 ## 6. 目录结构
